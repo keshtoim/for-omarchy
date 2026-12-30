@@ -35,3 +35,24 @@ systemctl --user daemon-reload
 ```
 
 Ссылки `local-Pictures-Wallpaper-*` в `~/.config/omarchy/backgrounds/*/` после этого можно удалить вручную.
+
+## Плавные анимации окон
+
+Делает сворачивание в док (`SUPER + M`), восстановление из него и разворачивание/изменение размера окон заметно плавными в Hyprland 0.57+.
+
+### Что делает
+
+- `hypr-animations.lua` — кривые `winSmooth` (ease-out без резкого старта) и `winGlide` (критически затухающая пружина без отскока), а также листы `windows`, `windowsMove`, `windowsIn`, `windowsOut`, `fade`, `fadeIn`, `fadeOut`, `specialWorkspace`, `workspaces`. Сворачивание в док в Omarchy — это перенос окна в `special:minimized`, поэтому важны именно `fadeOut`/`fadeIn` и `windowsMove`.
+- Устанавливается в `~/.config/hypr/animations.lua` и подключается строкой `require("hypr.animations")` в `~/.config/hypr/hyprland.lua` сразу после `require("hypr.looknfeel")` — после дефолтов Omarchy, но до тумблеров, чтобы переключатель «анимации» продолжал работать.
+- `install.sh` дополнительно выполняет `omarchy toggle animations on`: тумблер `no-animations.lua` загружается последним и иначе перекрывает `animations.enabled = true`.
+
+Перезагрузка ноутбука не требуется: `hyprctl reload` применяет правила сразу. Проверить можно так: `hyprctl configerrors`, `hyprctl animations`.
+
+### Удаление
+
+Удалите строку `require("hypr.animations")` из `~/.config/hypr/hyprland.lua`, затем:
+
+```bash
+rm -f ~/.config/hypr/animations.lua
+hyprctl reload
+```

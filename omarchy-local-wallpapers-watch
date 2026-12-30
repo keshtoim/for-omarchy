@@ -1,0 +1,24 @@
+#!/bin/bash
+# Watch ~/Pictures/Wallpaper (recursively) and the theme folders, and keep the
+# per-theme wallpaper links in sync as files, subfolders, and themes come and go.
+set -u
+
+SYNC="$HOME/.local/bin/omarchy-local-wallpapers-sync"
+SRC="$HOME/Pictures/Wallpaper"
+dirs=()
+
+[[ -d $SRC ]] && dirs+=("$SRC")
+[[ -d $HOME/.config/omarchy/themes ]] && dirs+=("$HOME/.config/omarchy/themes")
+[[ -d /usr/share/omarchy/themes ]] && dirs+=("/usr/share/omarchy/themes")
+
+"$SYNC"
+
+(( ${#dirs[@]} > 0 )) || exit 0
+
+# inotifywait -m -r also adds watches for subdirectories created after startup.
+inotifywait -m -r -e close_write,moved_to,moved_from,create,delete --format '' "${dirs[@]}" 2>/dev/null |
+  while IFS= read -r _; do
+    # Coalesce bursts (copying a folder, several saves, git operations).
+    while IFS= read -r -t 0.25 _; do :; done
+    "$SYNC"
+  done

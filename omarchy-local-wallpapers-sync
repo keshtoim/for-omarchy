@@ -1,0 +1,148 @@
+#!/bin/bash
+# Expose every image/video under ~/Pictures/Wallpaper (recursively, including
+# future subfolders) in every Omarchy theme's user background folder.
+#
+# The background picker, `omarchy theme bg next` and theme switching only look
+# one level deep in ~/.config/omarchy/backgrounds/<theme>/, so each file is
+# mirrored there as a hard link (symlink if a hard link is not possible).
+# Hard links keep the path stable, so cycling between backgrounds works too.
+set -u
+
+SRC="$HOME/Pictures/Wallpaper"
+BG_ROOT="$HOME/.config/omarchy/backgrounds"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/local-wallpapers"
+MANIFEST="$STATE_DIR/managed"
+LOCK="${XDG_RUNTIME_DIR:-/tmp}/omarchy-local-wallpapers-sync.lock"
+PREFIX="local-Pictures-Wallpaper-"
+
+mkdir -p "$STATE_DIR" || exit 1
+exec 9>"$LOCK"
+flock 9
+
+# Collect every theme slug: stock themes, user themes, themes that already have
+# a user background folder, and the currently applied theme.
+declare -A themes=()
+for tdir in "/usr/share/omarchy/themes" "${OMARCHY_PATH:-/usr/share/omarchy}/themes" "$HOME/.config/omarchy/themes"; do
+  [[ -d $tdir ]] || continue
+  for p in "$tdir"/*; do
+    [[ -d $p ]] || continue
+    slug="${p##*/}"
+    [[ -n $slug && $slug != .* && $slug != */* ]] || continue
+    themes["$slug"]=1
+  done
+done
+current_theme=$(cat "$HOME/.local/state/omarchy/current/theme.name" 2>/dev/null || true)
+if [[ -n $current_theme && $current_theme != .* && $current_theme != */* ]]; then
+  themes["$current_theme"]=1
+fi
+
+# Map generated link name -> source file and its inode.
+declare -A src_for=() inode_for=()
+if [[ -d $SRC ]]; then
+  while IFS= read -r -d '' f; do
+    rel="${f#"$SRC"/}"
+    base="${rel//\//-}"
+    name="${PREFIX}${base}"
+    if [[ -n ${src_for[$name]:-} && ${src_for[$name]} != "$f" ]]; then
+      hash=$(printf '%s' "$rel" | md5sum | cut -c1-8)
+      if [[ $name == *.* ]]; then
+        ext="${name##*.}"
+        stem="${name%.*}"
+        name="${stem}-${hash}.${ext}"
+        n=2
+        while [[ -n ${src_for[$name]:-} && ${src_for[$name]} != "$f" ]]; do
+          name="${stem}-${hash}-${n}.${ext}"
+          n=$((n + 1))
+        done
+      else
+        name="${name}-${hash}"
+        n=2
+        while [[ -n ${src_for[$name]:-} && ${src_for[$name]} != "$f" ]]; do
+          name="${PREFIX}${base}-${hash}-${n}"
+          n=$((n + 1))
+        done
+      fi
+    fi
+    src_for["$name"]="$f"
+    inode_for["$name"]=$(stat -Lc '%d:%i' "$f" 2>/dev/null || true)
+  done < <(
+    find -L "$SRC" -type f \
+      \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.gif' -o -iname '*.bmp' -o -iname '*.webp' \
+         -o -iname '*.mp4' -o -iname '*.m4v' -o -iname '*.mov' -o -iname '*.webm' -o -iname '*.mkv' -o -iname '*.avi' \) \
+      -print0 2>/dev/null | sort -z
+  )
+fi
+
+# Previously managed paths (so source deletions are cleaned up, while real
+# files the user put into a theme folder are left alone).
+declare -A old_managed=()
+if [[ -f $MANIFEST ]]; then
+  while IFS= read -r line; do
+    [[ -n $line ]] && old_managed["$line"]=1
+  done <"$MANIFEST"
+fi
+
+declare -a new_managed=()
+declare -A desired=()
+
+if (( ${#src_for[@]} > 0 )); then
+  for slug in "${!themes[@]}"; do
+    dst="$BG_ROOT/$slug"
+    mkdir -p "$dst" || continue
+
+    for name in "${!src_for[@]}"; do
+      src="${src_for[$name]}"
+      target="$dst/$name"
+      desired["$target"]=1
+
+      if [[ -L $target ]]; then
+        # Old symlink farm (or a stale link from a previous layout): replace it.
+        rm -f "$target"
+      elif [[ -e $target ]]; then
+        if [[ -n ${old_managed[$target]:-} ]]; then
+          if [[ -n ${inode_for[$name]:-} && $(stat -c '%d:%i' "$target" 2>/dev/null || true) == "${inode_for[$name]}" ]]; then
+            new_managed+=("$target")
+            continue
+          fi
+          rm -f "$target"
+        else
+          # A real file the user placed here under the same generated name.
+          continue
+        fi
+      fi
+
+      if ln -L "$src" "$target" 2>/dev/null; then
+        new_managed+=("$target")
+      elif ln -sfn "$src" "$target" 2>/dev/null; then
+        new_managed+=("$target")
+      fi
+    done
+  done
+fi
+
+# Remove paths that were managed before but are no longer wanted.
+for p in "${!old_managed[@]}"; do
+  [[ -n ${desired[$p]:-} ]] && continue
+  if [[ -L $p || -e $p ]]; then
+    rm -f "$p"
+  fi
+done
+
+# Remove stale symlinks left by the old hook (including broken links to the
+# former ~/Wallpapers collection).
+for dst in "$BG_ROOT"/*; do
+  [[ -d $dst ]] || continue
+  for l in "$dst"/local-*; do
+    [[ -L $l ]] || continue
+    [[ -n ${desired[$l]:-} ]] && continue
+    rm -f "$l"
+  done
+done
+
+tmp="$MANIFEST.$$"
+if (( ${#new_managed[@]} > 0 )); then
+  printf '%s\n' "${new_managed[@]}" >"$tmp"
+else
+  : >"$tmp"
+fi
+mv -f "$tmp" "$MANIFEST"

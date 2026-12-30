@@ -1,0 +1,7 @@
+#!/bin/bash
+# theme-set hook: keep every theme's background folder stocked with links to
+# the local wallpaper collection in ~/Pictures/Wallpaper (including subfolders).
+# Runs as: 20-link-local-wallpapers <theme-slug>
+set -u
+
+"$HOME/.local/bin/omarchy-local-wallpapers-sync" >/dev/null 2>&1 || true

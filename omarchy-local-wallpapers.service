@@ -1,0 +1,12 @@
+[Unit]
+Description=Keep ~/Pictures/Wallpaper linked into every Omarchy theme
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/omarchy-local-wallpapers-watch
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target
